@@ -1,0 +1,117 @@
+"""DrivAerML loader for processed x_i.npy/y_i.npy cases."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch import Tensor
+from torch.utils.data import Dataset
+
+
+def parse_case_ids(specification: str) -> list[int]:
+    """Parse comma-separated IDs and inclusive ranges such as 1-4,8,10-12."""
+    case_ids: list[int] = []
+    for item in specification.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if "-" in item:
+            start_text, stop_text = item.split("-", 1)
+            start, stop = int(start_text), int(stop_text)
+            if stop < start:
+                raise ValueError(f"invalid case range: {item}")
+            case_ids.extend(range(start, stop + 1))
+        else:
+            case_ids.append(int(item))
+    if not case_ids:
+        raise ValueError("at least one case ID is required")
+    if len(case_ids) != len(set(case_ids)):
+        raise ValueError("case IDs must not contain duplicates")
+    return case_ids
+
+
+class DrivAerMLDataset(Dataset):
+    """Load DrivAerML cases lazily and reproduce the 11-channel input."""
+
+    feature_dim = 11
+    output_dim = 4
+
+    def __init__(
+        self,
+        root: str | Path,
+        case_ids: list[int],
+        points: int = 70000,
+        seed: int = 0,
+    ) -> None:
+        self.root = Path(root)
+        self.case_ids = list(case_ids)
+        self.points = int(points)
+        self.seed = int(seed)
+        if not self.root.is_dir():
+            raise FileNotFoundError(self.root)
+        for case_id in self.case_ids:
+            for prefix in ("x", "y"):
+                path = self.root / f"{prefix}_{case_id}.npy"
+                if not path.is_file():
+                    raise FileNotFoundError(path)
+
+    def __len__(self) -> int:
+        return len(self.case_ids)
+
+    def __getitem__(self, index: int):
+        case_id = self.case_ids[index]
+        x = np.load(self.root / f"x_{case_id}.npy", mmap_mode="r")
+        y = np.load(self.root / f"y_{case_id}.npy", mmap_mode="r")
+        if x.ndim != 2 or x.shape[1] != 7:
+            raise ValueError(f"x_{case_id}.npy must have shape [N, 7]")
+        if y.ndim != 2 or y.shape != (x.shape[0], 4):
+            raise ValueError(f"y_{case_id}.npy must have shape [N, 4]")
+        if self.points > 0:
+            if x.shape[0] < self.points:
+                raise ValueError(
+                    f"case {case_id} has {x.shape[0]} points, fewer than {self.points}"
+                )
+            rng = np.random.default_rng(self.seed + case_id)
+            selected = rng.choice(x.shape[0], self.points, replace=False)
+            x = x[selected]
+            y = y[selected]
+        else:
+            x = np.asarray(x)
+            y = np.asarray(y)
+
+        x_tensor = torch.from_numpy(np.asarray(x, dtype=np.float32).copy())
+        target = torch.from_numpy(np.asarray(y, dtype=np.float32).copy())
+        points = x_tensor.shape[0]
+        flow = x_tensor.new_zeros((points, 3))
+        flow[:, 0] = 1.0
+        condition = x_tensor.new_full((points, 1), 0.3)
+        inflow = torch.cat((flow, condition), dim=-1)
+        return {
+            "xyz": x_tensor[:, :3],
+            "features": torch.cat((x_tensor, inflow), dim=-1),
+            "target": target,
+            "sdf": x_tensor[:, 3:4],
+            "normal": x_tensor[:, 4:7],
+            "flow": flow,
+            "condition": condition,
+        }
+
+
+def move_batch(batch: dict[str, Tensor], device: torch.device):
+    return {key: value.to(device) for key, value in batch.items()}
+
+
+def geometry_arguments(batch: dict[str, Tensor]):
+    return {
+        key: batch[key]
+        for key in ("sdf", "normal", "flow", "condition")
+    }
+
+
+def relative_l2(prediction: Tensor, target: Tensor) -> Tensor:
+    difference = (prediction - target).flatten(start_dim=1).norm(dim=1)
+    denominator = target.flatten(start_dim=1).norm(dim=1).clamp_min(1e-12)
+    return difference / denominator
+
