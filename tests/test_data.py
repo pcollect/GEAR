@@ -1,12 +1,15 @@
+import json
 from pathlib import Path
 
 import numpy as np
 
-from data import DrivAerMLDataset, parse_case_ids
+from data import DrivAerMLDataset, load_case_split
 
 
-def test_parse_case_ids():
-    assert parse_case_ids("1-3,7,9-10") == [1, 2, 3, 7, 9, 10]
+def test_load_case_split(tmp_path: Path):
+    split_path = tmp_path / "split.json"
+    split_path.write_text(json.dumps({"train": [1, 3], "test": [2]}))
+    assert load_case_split(split_path) == {"train": [1, 3], "test": [2]}
 
 
 def test_drivaerml_shapes(tmp_path: Path):
@@ -16,4 +19,3 @@ def test_drivaerml_shapes(tmp_path: Path):
     assert sample["xyz"].shape == (8, 3)
     assert sample["features"].shape == (8, 11)
     assert sample["target"].shape == (8, 4)
-
