@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -10,26 +11,31 @@ from torch import Tensor
 from torch.utils.data import Dataset
 
 
-def parse_case_ids(specification: str) -> list[int]:
-    """Parse comma-separated IDs and inclusive ranges such as 1-4,8,10-12."""
-    case_ids: list[int] = []
-    for item in specification.split(","):
-        item = item.strip()
-        if not item:
-            continue
-        if "-" in item:
-            start_text, stop_text = item.split("-", 1)
-            start, stop = int(start_text), int(stop_text)
-            if stop < start:
-                raise ValueError(f"invalid case range: {item}")
-            case_ids.extend(range(start, stop + 1))
-        else:
-            case_ids.append(int(item))
-    if not case_ids:
-        raise ValueError("at least one case ID is required")
-    if len(case_ids) != len(set(case_ids)):
-        raise ValueError("case IDs must not contain duplicates")
-    return case_ids
+DEFAULT_SPLIT_FILE = Path(__file__).resolve().parent / "splits" / "drivaerml.json"
+
+
+def load_case_split(path: str | Path = DEFAULT_SPLIT_FILE) -> dict[str, list[int]]:
+    """Load the fixed DrivAerML train/test split used by the experiments."""
+    split_path = Path(path)
+    with split_path.open(encoding="utf-8") as handle:
+        raw_split = json.load(handle)
+
+    split: dict[str, list[int]] = {}
+    seen: set[int] = set()
+    for name in ("train", "test"):
+        values = raw_split.get(name)
+        if not isinstance(values, list) or not values:
+            raise ValueError(f"{split_path}: '{name}' must be a non-empty list")
+        if any(not isinstance(value, int) for value in values):
+            raise ValueError(f"{split_path}: '{name}' must contain integer IDs")
+        if len(values) != len(set(values)):
+            raise ValueError(f"{split_path}: duplicate IDs in '{name}'")
+        overlap = seen.intersection(values)
+        if overlap:
+            raise ValueError(f"{split_path}: IDs occur in multiple splits: {sorted(overlap)}")
+        split[name] = values
+        seen.update(values)
+    return split
 
 
 class DrivAerMLDataset(Dataset):
@@ -114,4 +120,3 @@ def relative_l2(prediction: Tensor, target: Tensor) -> Tensor:
     difference = (prediction - target).flatten(start_dim=1).norm(dim=1)
     denominator = target.flatten(start_dim=1).norm(dim=1).clamp_min(1e-12)
     return difference / denominator
-

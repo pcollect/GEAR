@@ -11,11 +11,11 @@ import torch
 from torch.utils.data import DataLoader
 
 from data import (
+    DEFAULT_SPLIT_FILE,
     DrivAerMLDataset,
     geometry_arguments,
+    load_case_split,
     move_batch,
-    parse_case_ids,
-    relative_l2,
 )
 from gear import GEAR, GEARConfig, MonotoneWithdrawalController
 from gear import parameter_gradient_cosine
@@ -25,13 +25,12 @@ from models import Transolver
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-root", required=True)
-    parser.add_argument("--train-ids", required=True)
-    parser.add_argument("--val-ids")
+    parser.add_argument("--split-file", default=str(DEFAULT_SPLIT_FILE))
     parser.add_argument("--points", type=int, default=70000)
     parser.add_argument("--output", default="checkpoints/transolver_gear.pt")
     parser.add_argument("--method", choices=("gear", "baseline"), default="gear")
     parser.add_argument("--epochs", type=int, default=200)
-    parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument("--batch-size", type=int, default=1)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--weight-decay", type=float, default=1e-5)
     parser.add_argument("--hidden-dim", type=int, default=256)
@@ -53,22 +52,6 @@ def forward_loss(model, batch):
     )
     task_loss = (prediction - batch["target"]).square().mean()
     return prediction, hidden, task_loss
-
-
-@torch.no_grad()
-def evaluate(model, loader, device):
-    model.eval()
-    mse_total = 0.0
-    relative_total = 0.0
-    samples = 0
-    for batch in loader:
-        batch = move_batch(batch, device)
-        prediction = model(batch["xyz"], batch["features"])
-        count = prediction.shape[0]
-        mse_total += float((prediction - batch["target"]).square().mean().item()) * count
-        relative_total += float(relative_l2(prediction, batch["target"]).sum().item())
-        samples += count
-    return mse_total / samples, relative_total / samples
 
 
 def utility_probe(model, gear, loader, device):
@@ -101,33 +84,19 @@ def main():
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(args.seed)
     device = torch.device(args.device)
+    split = load_case_split(args.split_file)
 
     train_dataset = DrivAerMLDataset(
         args.data_root,
-        parse_case_ids(args.train_ids),
+        split["train"],
         points=args.points,
         seed=args.seed,
-    )
-    val_dataset = (
-        DrivAerMLDataset(
-            args.data_root,
-            parse_case_ids(args.val_ids),
-            points=args.points,
-            seed=args.seed + 100000,
-        )
-        if args.val_ids
-        else None
     )
     train_loader = DataLoader(
         train_dataset, batch_size=args.batch_size, shuffle=True
     )
     probe_loader = DataLoader(
         train_dataset, batch_size=args.batch_size, shuffle=False
-    )
-    val_loader = (
-        DataLoader(val_dataset, batch_size=args.batch_size, shuffle=False)
-        if val_dataset
-        else None
     )
 
     model = Transolver(
@@ -189,12 +158,8 @@ def main():
             geometry_total += geometry_value
             batches += 1
 
-        if val_loader:
-            val_mse, val_relative = evaluate(model, val_loader, device)
-            selection_metric = val_relative
-        else:
-            val_mse, val_relative = float("nan"), float("nan")
-            selection_metric = task_total / max(1, batches)
+        val_mse, val_relative = float("nan"), float("nan")
+        selection_metric = task_total / max(1, batches)
         if selection_metric < best_metric:
             best_metric = selection_metric
             torch.save(

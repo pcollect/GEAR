@@ -7,20 +7,26 @@ import argparse
 import torch
 from torch.utils.data import DataLoader
 
-from data import DrivAerMLDataset, move_batch, parse_case_ids, relative_l2
+from data import (
+    DEFAULT_SPLIT_FILE,
+    DrivAerMLDataset,
+    load_case_split,
+    move_batch,
+    relative_l2,
+)
 from models import Transolver
 
 
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-root", required=True)
-    parser.add_argument("--ids", required=True)
+    parser.add_argument("--split-file", default=str(DEFAULT_SPLIT_FILE))
     parser.add_argument(
         "--points", type=int, default=0,
         help="points per case; 0 evaluates the full mesh and requires batch-size 1",
     )
     parser.add_argument("--checkpoint", required=True)
-    parser.add_argument("--batch-size", type=int, default=4)
+    parser.add_argument("--batch-size", type=int, default=1)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     return parser.parse_args()
 
@@ -30,8 +36,9 @@ def main():
     device = torch.device(args.device)
     if args.points == 0 and args.batch_size != 1:
         raise ValueError("full-mesh evaluation requires --batch-size 1")
+    split = load_case_split(args.split_file)
     dataset = DrivAerMLDataset(
-        args.data_root, parse_case_ids(args.ids), points=args.points
+        args.data_root, split["test"], points=args.points
     )
     loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False)
     try:
