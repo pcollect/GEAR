@@ -2,8 +2,8 @@
 
 Minimal GEAR code with a Transolver backbone for DrivAerML.
 
-Dependencies: PyTorch and NumPy. Raw preprocessing additionally uses
-scikit-learn.
+Install the training and raw-data preprocessing dependencies with
+`pip install -r requirements.txt`.
 
 Download and preprocess raw DrivAerML:
 
