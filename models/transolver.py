@@ -52,13 +52,12 @@ class PhysicsAttention(nn.Module):
         projected = self.project_x(x).reshape(
             batch, points, self.heads, self.head_dim
         ).permute(0, 2, 1, 3)
-        temperature = self.temperature.clamp(0.1, 5.0)
         slice_weights = torch.softmax(
-            self.project_slice(projected) / temperature, dim=-1
+            self.project_slice(projected) / self.temperature, dim=-1
         )
-        slice_norm = slice_weights.sum(dim=2).clamp_min(1e-5)
+        slice_norm = slice_weights.sum(dim=2)
         tokens = torch.einsum("bhnc,bhns->bhsc", values, slice_weights)
-        tokens = tokens / slice_norm[..., None]
+        tokens = tokens / (slice_norm + 1e-5)[..., None]
 
         query = self.to_q(tokens)
         key = self.to_k(tokens)
@@ -163,4 +162,3 @@ class Transolver(nn.Module):
         if return_hidden:
             return output, observation
         return output
-

@@ -10,6 +10,7 @@ from torch.utils.data import DataLoader
 from data import (
     DEFAULT_SPLIT_FILE,
     DrivAerMLDataset,
+    UnitTransformer,
     load_case_split,
     move_batch,
     relative_l2,
@@ -50,6 +51,9 @@ def main():
     model = Transolver(**checkpoint["model_config"]).to(device)
     model.load_state_dict(checkpoint["model"], strict=True)
     model.eval()
+    normalizer = UnitTransformer.from_state_dict(
+        checkpoint["normalizer"]
+    ).to(device)
 
     mse_total = 0.0
     relative_total = 0.0
@@ -57,7 +61,9 @@ def main():
     with torch.no_grad():
         for batch in loader:
             batch = move_batch(batch, device)
-            prediction = model(batch["xyz"], batch["features"])
+            prediction = normalizer.decode(
+                model(batch["xyz"], batch["features"])
+            )
             count = prediction.shape[0]
             mse_total += float(
                 (prediction - batch["target"]).square().mean().item()
