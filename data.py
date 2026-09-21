@@ -11,7 +11,7 @@ from torch.utils.data import Dataset
 
 
 class DrivAerMLDataset(Dataset):
-    """Load cases lazily with GeoPT's fixed NumPy sampling stream."""
+    """DrivAerML point clouds."""
 
     feature_dim = 11
     output_dim = 4
@@ -105,7 +105,7 @@ def relative_l2(prediction: Tensor, target: Tensor) -> Tensor:
 
 
 class UnitTransformer:
-    """Per-channel output normalization used by GeoPT."""
+    """Channel-wise normalization."""
 
     def __init__(self, mean: Tensor, std: Tensor) -> None:
         if mean.shape != std.shape or mean.ndim != 3:
@@ -133,7 +133,7 @@ class UnitTransformer:
 
 
 def fit_output_normalizer(dataset: DrivAerMLDataset) -> UnitTransformer:
-    """Fit the training-output statistics without materializing all cases."""
+    """Compute output statistics over the training set."""
     count = 0
     mean = None
     squared_deviation = None

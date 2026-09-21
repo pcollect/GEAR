@@ -1,9 +1,4 @@
-"""Training-only GEAR objective.
-
-GEAR aligns a model's point representation with a local geometric relation,
-filters conflicting auxiliary gradients point by point, and optionally learns
-when to withdraw the auxiliary signal. It adds no inference-time parameters.
-"""
+"""GEAR loss, gradient projection, and withdrawal."""
 
 from __future__ import annotations
 
@@ -363,7 +358,7 @@ class GEARConfig:
 
 
 class GEAR:
-    """Small integration wrapper for the GEAR training objective."""
+    """Geometry regularization with pointwise gradient projection."""
 
     def __init__(self, config: GEARConfig = GEARConfig()) -> None:
         if config.gradient_ratio < 0:
@@ -406,4 +401,3 @@ class GEAR:
         )
         surrogate = (hidden * projected.detach()).sum()
         return surrogate, geometry_loss, stats
-

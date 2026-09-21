@@ -92,7 +92,7 @@ def main():
     for epoch in range(EPOCHS):
         loader_iterator = iter(train_loader)
         first, second = next(loader_iterator), next(loader_iterator)
-        # Reuse the probe batches for training and preserve the RNG state.
+        # Probe the first two batches, then train on the same batches.
         with torch.random.fork_rng(devices=list(range(torch.cuda.device_count()))):
             utility = utility_probe(model, gear, first, second, normalizer, device)
         survival, _ = controller.update(utility, enabled=epoch >= 10)

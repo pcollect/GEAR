@@ -1,4 +1,4 @@
-"""Minimal Transolver backbone for irregular point clouds."""
+"""Transolver for irregular point clouds."""
 
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ class TransolverBlock(nn.Module):
 
 
 class Transolver(nn.Module):
-    """Transolver with a training-only observation point for GEAR."""
+    """Transolver with GEAR applied to the lifted features."""
 
     def __init__(
         self,

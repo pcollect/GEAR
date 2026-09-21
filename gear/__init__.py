@@ -1,5 +1,3 @@
-"""Minimal public interface for GEAR."""
-
 from .core import (
     GEAR,
     GEARConfig,
@@ -17,4 +15,3 @@ __all__ = [
     "parameter_gradient_cosine",
     "project_pointwise_gradient",
 ]
-

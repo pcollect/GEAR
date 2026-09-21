@@ -1,7 +1,7 @@
-"""Download DrivAerML and prepare x_i.npy / y_i.npy.
+"""DrivAerML preprocessing.
 
 Data: https://huggingface.co/datasets/neashton/drivaerml (CC BY-SA 4.0)
-Preprocessing adapted from GeoPT:
+Adapted from:
 https://github.com/Physics-Scaling/GeoPT/blob/main/data_preprocess/DrivAerML_process.py
 """
 
