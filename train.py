@@ -13,13 +13,13 @@ from data import (
     DrivAerMLDataset,
     fit_output_normalizer,
     geometry_arguments,
-    load_case_split,
     move_batch,
     relative_l2,
 )
 from gear import GEAR, GEARConfig, MonotoneWithdrawalController
 from gear import parameter_gradient_cosine
 from models import Transolver
+from preprocess import TRAIN_IDS
 
 
 SEED = 20260727
@@ -68,9 +68,8 @@ def main():
     args = parse_args()
     set_seed()
     device = torch.device(args.device)
-    split = load_case_split()
     train_dataset = DrivAerMLDataset(
-        args.data_root, split["train"], points=POINTS, sampling_seed=0
+        args.data_root, TRAIN_IDS, points=POINTS, sampling_seed=0
     )
     train_loader = DataLoader(train_dataset, batch_size=1, shuffle=True)
     normalizer = fit_output_normalizer(train_dataset).to(device)

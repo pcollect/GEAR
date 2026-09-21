@@ -10,11 +10,11 @@ from torch.utils.data import DataLoader
 from data import (
     DrivAerMLDataset,
     UnitTransformer,
-    load_case_split,
     move_batch,
     relative_l2,
 )
 from models import Transolver
+from preprocess import TEST_IDS
 
 
 def parse_args():
@@ -28,9 +28,8 @@ def parse_args():
 def main():
     args = parse_args()
     device = torch.device(args.device)
-    split = load_case_split()
     dataset = DrivAerMLDataset(
-        args.data_root, split["test"], points=0
+        args.data_root, TEST_IDS, points=0
     )
     loader = DataLoader(dataset, batch_size=1, shuffle=False)
     checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=True)

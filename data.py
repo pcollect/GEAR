@@ -2,40 +2,12 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import numpy as np
 import torch
 from torch import Tensor
 from torch.utils.data import Dataset
-
-
-DEFAULT_SPLIT_FILE = Path(__file__).resolve().parent / "splits" / "drivaerml.json"
-
-
-def load_case_split(path: str | Path = DEFAULT_SPLIT_FILE) -> dict[str, list[int]]:
-    """Load the DrivAerML train/test split."""
-    split_path = Path(path)
-    with split_path.open(encoding="utf-8") as handle:
-        raw_split = json.load(handle)
-
-    split: dict[str, list[int]] = {}
-    seen: set[int] = set()
-    for name in ("train", "test"):
-        values = raw_split.get(name)
-        if not isinstance(values, list) or not values:
-            raise ValueError(f"{split_path}: '{name}' must be a non-empty list")
-        if any(not isinstance(value, int) for value in values):
-            raise ValueError(f"{split_path}: '{name}' must contain integer IDs")
-        if len(values) != len(set(values)):
-            raise ValueError(f"{split_path}: duplicate IDs in '{name}'")
-        overlap = seen.intersection(values)
-        if overlap:
-            raise ValueError(f"{split_path}: IDs occur in multiple splits: {sorted(overlap)}")
-        split[name] = values
-        seen.update(values)
-    return split
 
 
 class DrivAerMLDataset(Dataset):
