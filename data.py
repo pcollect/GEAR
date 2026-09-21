@@ -1,4 +1,4 @@
-"""DrivAerML data utilities used by the released experiment."""
+"""DrivAerML data loading and normalization."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ DEFAULT_SPLIT_FILE = Path(__file__).resolve().parent / "splits" / "drivaerml.jso
 
 
 def load_case_split(path: str | Path = DEFAULT_SPLIT_FILE) -> dict[str, list[int]]:
-    """Load the fixed DrivAerML train/test split used by the experiments."""
+    """Load the DrivAerML train/test split."""
     split_path = Path(path)
     with split_path.open(encoding="utf-8") as handle:
         raw_split = json.load(handle)
@@ -73,9 +73,7 @@ class DrivAerMLDataset(Dataset):
                         f"case {case_id} has {x.shape[0]} points, fewer than "
                         f"{self.points}"
                     )
-                # GeoPT creates one RNG with seed 0 and advances it in the
-                # official case order.  Keeping this separate from the model
-                # seed reproduces the released point subsets.
+                # Sample in case order with a shared NumPy RNG.
                 self._indices[case_id] = rng.choice(
                     x.shape[0], self.points, replace=False
                 )

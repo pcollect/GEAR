@@ -8,7 +8,6 @@ import torch
 from torch.utils.data import DataLoader
 
 from data import (
-    DEFAULT_SPLIT_FILE,
     DrivAerMLDataset,
     UnitTransformer,
     load_case_split,
@@ -21,13 +20,7 @@ from models import Transolver
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-root", required=True)
-    parser.add_argument("--split-file", default=str(DEFAULT_SPLIT_FILE))
-    parser.add_argument(
-        "--points", type=int, default=0,
-        help="points per case; 0 evaluates the full mesh and requires batch-size 1",
-    )
     parser.add_argument("--checkpoint", required=True)
-    parser.add_argument("--batch-size", type=int, default=1)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     return parser.parse_args()
 
@@ -35,19 +28,12 @@ def parse_args():
 def main():
     args = parse_args()
     device = torch.device(args.device)
-    if args.points == 0 and args.batch_size != 1:
-        raise ValueError("full-mesh evaluation requires --batch-size 1")
-    split = load_case_split(args.split_file)
+    split = load_case_split()
     dataset = DrivAerMLDataset(
-        args.data_root, split["test"], points=args.points
+        args.data_root, split["test"], points=0
     )
-    loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False)
-    try:
-        checkpoint = torch.load(
-            args.checkpoint, map_location=device, weights_only=True
-        )
-    except TypeError:
-        checkpoint = torch.load(args.checkpoint, map_location=device)
+    loader = DataLoader(dataset, batch_size=1, shuffle=False)
+    checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=True)
     model = Transolver(**checkpoint["model_config"]).to(device)
     model.load_state_dict(checkpoint["model"], strict=True)
     model.eval()
