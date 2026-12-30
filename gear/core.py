@@ -353,7 +353,7 @@ class MonotoneWithdrawalController:
 @dataclass(frozen=True)
 class GEARConfig:
     resolutions: Tuple[int, ...] = (4, 8)
-    gradient_ratio: float = 0.1
+    gradient_ratio: float = 0.16
     hidden_temperature: float = 0.2
 
 

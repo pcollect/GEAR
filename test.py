@@ -13,7 +13,7 @@ from data import (
     move_batch,
     relative_l2,
 )
-from models import Transolver
+from models import Transolver, configure_precision
 from preprocess import TEST_IDS
 
 
@@ -27,15 +27,16 @@ def parse_args():
 
 def main():
     args = parse_args()
+    configure_precision()
     device = torch.device(args.device)
     dataset = DrivAerMLDataset(
         args.data_root, TEST_IDS, points=0
     )
     loader = DataLoader(dataset, batch_size=1, shuffle=False)
-    checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=True)
-    model = Transolver(**checkpoint["model_config"]).to(device)
+    checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
+    model = Transolver(**checkpoint["model_config"]).float()
     model.load_state_dict(checkpoint["model"], strict=True)
-    model.eval()
+    model.to(device).eval()
     normalizer = UnitTransformer.from_state_dict(
         checkpoint["normalizer"]
     ).to(device)

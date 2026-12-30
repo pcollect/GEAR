@@ -24,3 +24,7 @@ wandb/
 *.npz
 *.h5
 *.hdf5
+*.vtp
+*.vtu
+*.part
+.env

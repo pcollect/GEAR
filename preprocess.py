@@ -6,7 +6,11 @@ https://github.com/Physics-Scaling/GeoPT/blob/main/data_preprocess/DrivAerML_pro
 """
 
 import argparse
-import shutil
+import base64
+import os
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -30,120 +34,200 @@ TEST_IDS = [
 ]
 
 
-def download_run(raw_root, run_id):
-    from huggingface_hub import hf_hub_download
-
-    run_dir = raw_root / f"run_{run_id}"
-
-    def fetch(name):
-        path = run_dir / name
-        if not path.is_file():
-            hf_hub_download(
-                repo_id="neashton/drivaerml", repo_type="dataset",
-                filename=f"run_{run_id}/{name}", local_dir=raw_root,
-            )
-        return path
-
-    boundary = fetch(f"boundary_{run_id}.vtp")
-    volume = run_dir / f"volume_{run_id}.vtu"
-    if not volume.is_file():
-        parts = [fetch(f"volume_{run_id}.vtu.{i:02d}.part") for i in range(2)]
-        temporary = volume.with_suffix(".vtu.tmp")
-        with temporary.open("wb") as destination:
-            for part in parts:
-                with part.open("rb") as source:
-                    shutil.copyfileobj(source, destination, length=64 * 1024 * 1024)
-        temporary.replace(volume)
-    return boundary, volume
-
-
-def cell_field(mesh, name):
-    if name in mesh.cell_data:
-        return np.asarray(mesh.cell_data[name])
-    return np.asarray(mesh.point_data_to_cell_data().cell_data[name])
+REPO = "neashton/drivaerml"
+ENDPOINT = os.getenv("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
+VOLUME_POINTS, SURFACE_POINTS = 60000, 10000
 
 
 def read_surface(path):
     import pyvista as pv
 
-    mesh = pv.read(path).extract_surface().compute_normals(
-        point_normals=False, cell_normals=True, auto_orient_normals=True,
-        inplace=False,
-    )
-    # Part 0 of 20, followed by stride 10.
-    points = np.asarray(mesh.cell_centers().points)[::200].copy()
-    normals = np.asarray(mesh.cell_data["Normals"])[::200].copy()
-    pressure = cell_field(mesh, "pMeanTrim").reshape(-1)[::200, None]
-    target = np.concatenate((pressure, np.zeros((len(pressure), 3), dtype=pressure.dtype)), axis=1)
-    return points, normals, target
-
-
-def read_volume(path):
-    import pyvista as pv
-
     mesh = pv.read(path)
-    # Part 0 of 400, followed by stride 8.
-    points = np.asarray(mesh.cell_centers().points)[::3200].copy()
-    pressure = cell_field(mesh, "pMeanTrim").reshape(-1)[::3200, None]
-    velocity = cell_field(mesh, "UMeanTrim")[::3200]
-    return points, np.concatenate((pressure, velocity), axis=1)
+    point_data = "pMeanTrim" in mesh.point_data
+    points = mesh.points if point_data else mesh.cell_centers().points
+    mesh = mesh.compute_normals(point_normals=point_data, cell_normals=not point_data)
+    fields = mesh.point_data if point_data else mesh.cell_data
+    xyz = np.asarray(points[::10], dtype=np.float64)[:, [0, 2, 1]].copy()
+    normals = np.asarray(fields["Normals"][::10])[:, [0, 2, 1]]
+    pressure = np.asarray(fields["pMeanTrim"][::10]).reshape(-1)
+
+    floor = float(xyz[:, 1].min())
+    scale = 5.0 / float(np.ptp(xyz[:, 0]))
+    xyz[:, 1] -= floor
+    xyz *= scale
+    center = float(xyz[:, 0].mean())
+    xyz[:, 0] -= center
+    return xyz, normals, pressure, (floor, scale, center)
 
 
-def transform(surface, normals, volume):
-    surface = np.asarray(surface, dtype=np.float64)[:, [0, 2, 1]].copy()
-    normals = np.asarray(normals, dtype=np.float64)[:, [0, 2, 1]].copy()
-    volume = np.asarray(volume, dtype=np.float64)[:, [0, 2, 1]].copy()
-    lower, upper = surface.min(axis=0), surface.max(axis=0)
-    surface[:, 1] -= lower[1]
-    volume[:, 1] -= lower[1]
-    scale = 5.0 / (upper[0] - lower[0])
-    surface *= scale
-    volume *= scale
-    center = surface[:, 0].mean()
-    surface[:, 0] -= center
-    volume[:, 0] -= center
-    return surface, normals, volume
+def read_range(url, start, size):
+    import requests
+
+    headers = {"Range": f"bytes={start}-{start + size - 1}"}
+    for attempt in range(5):
+        try:
+            with requests.get(url, headers=headers, stream=True, timeout=120) as response:
+                response.raise_for_status()
+                if response.status_code != 206 or len(response.content) != size:
+                    raise IOError("Incomplete VTU range")
+                return response.content
+        except OSError:
+            if attempt == 4:
+                raise
+            time.sleep(2 ** attempt)
 
 
-def prepare_arrays(surface, normals, surface_target, volume, volume_target):
-    from sklearn.neighbors import NearestNeighbors
+def volume_reader(directory, run_id):
+    """Read byte ranges across the split VTU without assembling the full mesh."""
+    import requests
 
-    surface, normals, volume = transform(surface, normals, volume)
-    distance, nearest = NearestNeighbors(n_neighbors=1).fit(surface).kneighbors(volume)
-    direction = (volume - surface[nearest[:, 0]]) / (distance + 1e-8)
-    volume_features = np.c_[volume, distance, direction]
-    mask = (
-        (volume[:, 0] >= -3.0) & (volume[:, 0] <= 4.2)
-        & (volume[:, 1] >= 0.0) & (volume[:, 1] <= 2.5)
-        & (volume[:, 2] >= -1.5) & (volume[:, 2] <= 1.5)
+    name = f"volume_{run_id}.vtu"
+    local = directory / name
+    if local.is_file():
+        def read(start, size):
+            with local.open("rb") as stream:
+                stream.seek(start)
+                return stream.read(size)
+        return read
+
+    response = requests.get(f"{ENDPOINT}/api/datasets/{REPO}/tree/main/run_{run_id}", timeout=60)
+    response.raise_for_status()
+    parts = sorted(
+        (item["path"], item["size"]) for item in response.json()
+        if Path(item["path"]).name == name or Path(item["path"]).match(f"{name}.*.part")
     )
-    surface_features = np.c_[surface, np.zeros((len(surface), 1)), normals]
-    x = np.concatenate((volume_features[mask], surface_features), axis=0)
-    y = np.concatenate((volume_target[mask], surface_target), axis=0)
-    return x[-70000:], y[-70000:]
+    if not parts:
+        raise FileNotFoundError(name)
+
+    def read(start, size):
+        chunks = []
+        for path, length in parts:
+            if start < length:
+                count = min(size, length - start)
+                url = f"{ENDPOINT}/datasets/{REPO}/resolve/main/{path}"
+                chunks.append(read_range(url, start, count))
+                size -= count
+                if not size:
+                    break
+            start = max(0, start - length)
+        return b"".join(chunks)
+    return read
+
+
+def volume_arrays(read):
+    # DrivAerML stores each array as base64(UInt64 byte count + raw values).
+    arrays = {}
+    offset = 0
+    section = None
+    while len(arrays) < 3:
+        chunk = read(offset, 16384)
+        match = re.search(rb"<DataArray\b[^>]*>\s*", chunk)
+        if not match:
+            raise ValueError("Missing DrivAerML point arrays")
+        for tag in re.findall(rb"<(Points|PointData|Cells|CellData)\b", chunk[:match.start()]):
+            section = tag
+        attrs = dict(re.findall(rb"""(\w+)=['"]([^'"]*)['"]""", match.group()))
+        body = offset + match.end()
+        length = int.from_bytes(base64.b64decode(chunk[match.end():match.end()+12])[:8], "little")
+        name = attrs.get(b"Name", b"").decode()
+        if (section == b"Points" and name == "Points") or (
+            section == b"PointData" and name in ("pMeanTrim", "UMeanTrim")
+        ):
+            channels = int(attrs.get(b"NumberOfComponents", 1))
+            arrays[name] = (body, channels, length // (4 * channels))
+        offset = body + 4 * ((8 + length + 2) // 3)
+    return arrays
+
+
+def sample_volume(read, transform, run_id):
+    arrays = volume_arrays(read)
+    floor, scale, center = transform
+    total = arrays["Points"][2]
+    block = min(32768, total)
+    starts = np.unique(np.linspace(0, total - block, 512, dtype=np.int64))
+    np.random.default_rng(1000003 + run_id).shuffle(starts)
+
+    def rows(name, start):
+        body, channels, _ = arrays[name]
+        # Align the byte interval to complete base64 quartets.
+        group, skip = divmod(8 + start * channels * 4, 3)
+        size = block * channels * 4
+        encoded = read(body + 4 * group, 4 * ((skip + size + 2) // 3))
+        raw = base64.b64decode(encoded)[skip:skip + size]
+        return np.frombuffer(raw, dtype="<f4").reshape(block, channels)
+
+    def load_block(start):
+        start = int(start)
+        xyz = rows("Points", start)[:, [0, 2, 1]].copy()
+        xyz[:, 1] -= floor
+        xyz *= scale
+        xyz[:, 0] -= center
+        fields = np.column_stack((rows("pMeanTrim", start), rows("UMeanTrim", start)))
+        mask = (
+            (xyz[:, 0] >= -3.0) & (xyz[:, 0] <= 4.2)
+            & (xyz[:, 1] >= 0.0) & (xyz[:, 1] <= 2.5)
+            & (xyz[:, 2] >= -1.5) & (xyz[:, 2] <= 1.5)
+            & np.isfinite(fields).all(axis=1)
+        )
+        return np.column_stack((xyz[mask], fields[mask]))
+
+    blocks = []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for i in range(0, len(starts), 64):
+            blocks.extend(pool.map(load_block, starts[i:i + 64]))
+            if sum(map(len, blocks)) >= VOLUME_POINTS:
+                break
+    candidates = np.concatenate(blocks)
+    idx = np.random.default_rng(run_id).choice(len(candidates), VOLUME_POINTS, replace=False)
+    return candidates[idx, :3], candidates[idx, 3:]
+
+
+def prepare_run(raw_root, run_id):
+    from huggingface_hub import hf_hub_download
+    from scipy.spatial import cKDTree
+
+    filename = f"run_{run_id}/boundary_{run_id}.vtp"
+    boundary = raw_root / filename
+    if not boundary.is_file():
+        hf_hub_download(REPO, filename, repo_type="dataset", local_dir=raw_root)
+    surface, normals, pressure, transform = read_surface(boundary)
+    volume, target = sample_volume(volume_reader(boundary.parent, run_id), transform, run_id)
+    distance, nearest = cKDTree(surface).query(volume, workers=-1)
+    direction = (volume - surface[nearest]) / (distance[:, None] + 1e-8)
+    idx = np.random.default_rng(run_id).choice(len(surface), SURFACE_POINTS, replace=False)
+    volume_x = np.c_[volume, distance, direction]
+    surface_x = np.c_[surface[idx], np.zeros(SURFACE_POINTS), normals[idx]]
+    surface_y = np.c_[pressure[idx], np.zeros((SURFACE_POINTS, 3), dtype=np.float32)]
+    x = np.vstack((volume_x, surface_x)).astype(np.float32)
+    y = np.vstack((target, surface_y)).astype(np.float32)
+    return x, y
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--raw-root", default="raw")
-    parser.add_argument("--output", default="processed")
+    parser.add_argument("--raw-root", type=Path, default=Path("raw"))
+    parser.add_argument("--output", type=Path, default=Path("processed"))
     args = parser.parse_args()
-    raw_root, output = Path(args.raw_root), Path(args.output)
-    raw_root.mkdir(parents=True, exist_ok=True)
-    output.mkdir(parents=True, exist_ok=True)
-
+    args.output.mkdir(parents=True, exist_ok=True)
     for run_id in TRAIN_IDS + TEST_IDS:
-        x_path, y_path = output / f"x_{run_id}.npy", output / f"y_{run_id}.npy"
+        x_path = args.output / f"x_{run_id}.npy"
+        y_path = args.output / f"y_{run_id}.npy"
         if x_path.is_file() and y_path.is_file():
-            continue
+            x, y = np.load(x_path), np.load(y_path)
+            if (
+                x.shape == (70000, 7) and y.shape == (70000, 4)
+                and x.dtype == y.dtype == np.float32
+                and (x[VOLUME_POINTS:, 3] == 0).all()
+                and np.isfinite(x).all() and np.isfinite(y).all()
+            ):
+                continue
+            raise ValueError(f"Incompatible run {run_id}. Choose a fresh --output directory.")
         print(f"Preparing run {run_id}", flush=True)
-        boundary, volume_path = download_run(raw_root, run_id)
-        surface, normals, surface_target = read_surface(boundary)
-        volume, volume_target = read_volume(volume_path)
-        x, y = prepare_arrays(surface, normals, surface_target, volume, volume_target)
-        np.save(x_path, x)
-        np.save(y_path, y)
-        print(f"run {run_id}: x={x.shape}, y={y.shape}", flush=True)
+        x, y = prepare_run(args.raw_root, run_id)
+        for path, array in ((x_path, x), (y_path, y)):
+            tmp = path.with_suffix(".tmp.npy")
+            np.save(tmp, array)
+            tmp.replace(path)
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ from data import (
 )
 from gear import GEAR, GEARConfig, MonotoneWithdrawalController
 from gear import parameter_gradient_cosine
-from models import Transolver
+from models import Transolver, configure_precision
 from preprocess import TRAIN_IDS
 
 
@@ -66,6 +66,7 @@ def utility_probe(model, gear, first, second, normalizer, device):
 
 def main():
     args = parse_args()
+    configure_precision()
     set_seed()
     device = torch.device(args.device)
     train_dataset = DrivAerMLDataset(
@@ -77,14 +78,14 @@ def main():
     model = Transolver(
         feature_dim=11, output_dim=4, hidden_dim=256,
         layers=8, heads=8, slices=32, dropout=0.0,
-    ).to(device)
+    ).to(device=device, dtype=torch.float32)
     set_seed()
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-5)
     scheduler = torch.optim.lr_scheduler.OneCycleLR(
         optimizer, max_lr=1e-3, epochs=EPOCHS,
         steps_per_epoch=len(train_loader), pct_start=0.3,
     )
-    gear = GEAR(GEARConfig(resolutions=(4, 8), gradient_ratio=0.16))
+    gear = GEAR(GEARConfig())
     controller = MonotoneWithdrawalController(
         lr=0.04, ema=0.8, temperature=0.01, device=device
     )
@@ -125,7 +126,21 @@ def main():
     output_path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
-            "model": model.state_dict(),
+            "model": {k: v.cpu().half() for k, v in model.state_dict().items()},
+            "manifest": {
+                "seed": SEED,
+                "device": str(device),
+                "parameters": "float32",
+                "export": "float16",
+                "matmul_precision": torch.get_float32_matmul_precision(),
+                "cuda_matmul_tf32": torch.backends.cuda.matmul.allow_tf32,
+                "cudnn_tf32": torch.backends.cudnn.allow_tf32,
+                "autocast": False,
+                "gradient_ratio": gear.config.gradient_ratio,
+                "resolutions": gear.config.resolutions,
+                "checkpoint": "final",
+                "paper_notes": "No per-epoch validation. FP16 export, FP32 evaluation with TF32 on CUDA.",
+            },
             "model_config": model.config,
             "normalizer": normalizer.state_dict(),
             "epoch": EPOCHS,
