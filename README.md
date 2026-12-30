@@ -1,10 +1,9 @@
 # GEAR
 
 **[Geometry Conditioning in Neural Operators through Representation Alignment](https://arxiv.org/abs/2612.40622)**<br>
-Weihan Zhang\*, Peijia Lin\*, Xuan Zhao, Yuqi Chen, Jun Tao†<br>
+
 **ICLR 2027** · [PDF](https://arxiv.org/pdf/2612.40622) · [arXiv](https://arxiv.org/abs/2612.40622)
 
-<sub>* Equal contribution &nbsp; † Corresponding author</sub>
 
 GEAR aligns local relations in a neural operator's hidden features with those defined by geometry. It runs only during training and leaves the inference architecture unchanged.
 
